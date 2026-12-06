@@ -17,7 +17,7 @@ function browserStorage(){
 function cleanCallback(url){
   for(const key of ['code','sb_flow_id','error','error_code','error_description','state'])url.searchParams.delete(key);
   url.hash='';
-  history.replaceState(null,'',url.href);
+  window.history.replaceState(null,'',url.href);
 }
 function client(){
   if (!globalThis.supabase) throw Error('Nie załadowano biblioteki logowania. Sprawdź połączenie z internetem.');
