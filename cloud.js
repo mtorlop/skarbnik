@@ -1,11 +1,28 @@
 'use strict';
 const PROJECT_URL = 'https://shzfquzwwdfqrvkqvkzp.supabase.co';
 const PUBLISHABLE_KEY = 'sb_publishable_KD6iAk9u43juT4bLVu7D-Q_dJtbPXM7';
-let cloudClient, cloudUser, callbackTask;
+const AUTH_STORAGE_KEY='skarbnik-v081-auth';
+const LOGIN_PENDING_KEY=AUTH_STORAGE_KEY+'-pending';
+let cloudClient, cloudUser, callbackTask, signInTask;
+function browserStorage(){
+  try {
+    const st=globalThis.localStorage;
+    const probe=AUTH_STORAGE_KEY+'-probe';
+    st.setItem(probe,'1');
+    if(st.getItem(probe)!=='1')throw Error('storage');
+    st.removeItem(probe);
+    return st;
+  }catch{throw Error('Przeglądarka blokuje pamięć lokalną. Zezwól na dane witryny i spróbuj ponownie.');}
+}
+function cleanCallback(url){
+  for(const key of ['code','sb_flow_id','error','error_code','error_description','state'])url.searchParams.delete(key);
+  url.hash='';
+  history.replaceState(null,'',url.href);
+}
 function client(){
   if (!globalThis.supabase) throw Error('Nie załadowano biblioteki logowania. Sprawdź połączenie z internetem.');
   if (!cloudClient){
-    cloudClient=globalThis.supabase.createClient(PROJECT_URL,PUBLISHABLE_KEY,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'skarbnik-v08-auth'}});
+    cloudClient=globalThis.supabase.createClient(PROJECT_URL,PUBLISHABLE_KEY,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:AUTH_STORAGE_KEY,storage:browserStorage()}});
     cloudClient.auth.onAuthStateChange((event,session)=>{
       if(event==='SIGNED_OUT' || (cloudUser && session?.user?.id && session.user.id!==cloudUser.id)) {
         cloudUser=null; setTimeout(()=>location.reload(),0);
@@ -23,24 +40,46 @@ function finishLogin(c){
     const error=url.searchParams.get('error_description')||hash.get('error_description')||url.searchParams.get('error')||hash.get('error');
     const code=url.searchParams.get('code');
     if(!error&&!code)return;
+    const st=browserStorage();
     try{
       if(error) throw Error(error);
-      const flowId=url.searchParams.get('sb_flow_id');
+      let pending=null;
+      try{pending=JSON.parse(st.getItem(LOGIN_PENDING_KEY)||'null')}catch{}
+      if(!pending || pending.origin!==url.origin || !st.getItem(AUTH_STORAGE_KEY+'-code-verifier')){
+        throw Error('Brak zapisanego weryfikatora PKCE. Rozpocznij nowe logowanie w tej samej przeglądarce.');
+      }
+      const flowId=url.searchParams.get('sb_flow_id')||pending.flowId;
+      // Only this function exchanges the code; automatic URL detection is disabled.
       const result=await (flowId?c.auth.exchangeCodeForSession(code,{flowId}):c.auth.exchangeCodeForSession(code));
       if(result.error)throw Error(result.error.message||'Nie udało się utworzyć sesji.');
       if(!result.data?.session)throw Error('Supabase nie zwrócił sesji.');
     }catch(e){throw Error('Logowanie GitHub / Supabase: '+e.message)}
     finally{
-      for(const key of ['code','sb_flow_id','error','error_code','error_description','state'])url.searchParams.delete(key);
-      url.hash='';
-      if(globalThis.history?.replaceState) history.replaceState(null,'',url.href);
+      st.removeItem(LOGIN_PENDING_KEY);
+      cleanCallback(url);
     }
   })();
   return callbackTask;
 }
 async function cloudSignIn(){
-  const redirectTo=new URL('./',location.href).href;
-  check(await client().auth.signInWithOAuth({provider:'github',options:{redirectTo}}));
+  if(signInTask)return signInTask;
+  signInTask=(async()=>{
+    const c=client();
+    // Wait until SDK initialization is finished before creating a verifier.
+    await c.auth.getSession();
+    const st=browserStorage();
+    const current=new URL(location.href);
+    cleanCallback(current);
+    const redirectTo=new URL('./',current.href).href;
+    const data=check(await c.auth.signInWithOAuth({provider:'github',options:{redirectTo,skipBrowserRedirect:true}}));
+    if(!data?.url || !st.getItem(AUTH_STORAGE_KEY+'-code-verifier'))throw Error('Nie udało się zachować weryfikatora PKCE. Sprawdź ustawienia pamięci witryny.');
+    st.setItem(LOGIN_PENDING_KEY,JSON.stringify({origin:current.origin,flowId:data.flowId||null}));
+    if(!st.getItem(LOGIN_PENDING_KEY))throw Error('Nie udało się zapisać stanu logowania.');
+    const destination=new URL(data.url);
+    if(destination.origin!==new URL(PROJECT_URL).origin)throw Error('Nieprawidłowy adres autoryzacji.');
+    location.assign(destination.href);
+  })();
+  try{return await signInTask}catch(e){signInTask=null;throw e;}
 }
 async function cloudApi(path,data){
   const c=client();
