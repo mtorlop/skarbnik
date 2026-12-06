@@ -45,10 +45,8 @@ function finishLogin(c){
       if(error) throw Error(error);
       let pending=null;
       try{pending=JSON.parse(st.getItem(LOGIN_PENDING_KEY)||'null')}catch{}
-      if(!pending || pending.origin!==url.origin || !st.getItem(AUTH_STORAGE_KEY+'-code-verifier')){
-        throw Error('Brak zapisanego weryfikatora PKCE. Rozpocznij nowe logowanie w tej samej przeglądarce.');
-      }
-      const flowId=url.searchParams.get('sb_flow_id')||pending.flowId;
+      // The SDK owns the verifier storage format and validates the PKCE exchange.
+      const flowId=url.searchParams.get('sb_flow_id')||(pending?.origin===url.origin?pending.flowId:null);
       // Only this function exchanges the code; automatic URL detection is disabled.
       const result=await (flowId?c.auth.exchangeCodeForSession(code,{flowId}):c.auth.exchangeCodeForSession(code));
       if(result.error)throw Error(result.error.message||'Nie udało się utworzyć sesji.');
@@ -71,8 +69,9 @@ async function cloudSignIn(){
     const current=new URL(location.href);
     cleanCallback(current);
     const redirectTo=new URL('./',current.href).href;
+    st.removeItem(LOGIN_PENDING_KEY);
     const data=check(await c.auth.signInWithOAuth({provider:'github',options:{redirectTo,skipBrowserRedirect:true}}));
-    if(!data?.url || !st.getItem(AUTH_STORAGE_KEY+'-code-verifier'))throw Error('Nie udało się zachować weryfikatora PKCE. Sprawdź ustawienia pamięci witryny.');
+    if(!data?.url)throw Error('Supabase nie zwrócił adresu logowania.');
     st.setItem(LOGIN_PENDING_KEY,JSON.stringify({origin:current.origin,flowId:data.flowId||null}));
     if(!st.getItem(LOGIN_PENDING_KEY))throw Error('Nie udało się zapisać stanu logowania.');
     const destination=new URL(data.url);
