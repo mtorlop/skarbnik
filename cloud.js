@@ -111,6 +111,30 @@ async function cloudApi(path,data){
   return row;
 }
 
+// Push uses the already authenticated client and separate RLS tables.
+async function cloudPush(action,sub){
+ const c=client();
+ const user=unwrapSupabaseResult(await c.auth.getUser()).user;
+ if(!user||cloudUser?.id!==user.id)throw Error('Zaloguj się ponownie.');
+ const table=()=>c.from('skarbnik_push_subscriptions');
+ if(action==='key')return unwrapSupabaseResult(await c.from('skarbnik_push_config').select('public_key').eq('id',1).single()).public_key;
+ const ep=sub?.endpoint;if(!ep)throw Error('Brak subskrypcji na tym urządzeniu.');
+ const own=()=>table().select('id').eq('user_id',user.id).eq('endpoint',ep).maybeSingle();
+ if(action==='enable'){
+  const row=unwrapSupabaseResult(await own());
+  if(row)unwrapSupabaseResult(await table().update({subscription:sub}).eq('id',row.id).eq('user_id',user.id));
+  else unwrapSupabaseResult(await table().insert({user_id:user.id,endpoint:ep,subscription:sub}));
+  return true;
+ }
+ if(action==='status')return !!unwrapSupabaseResult(await own());
+ if(action==='disable'){unwrapSupabaseResult(await table().delete().eq('user_id',user.id).eq('endpoint',ep));return true}
+ if(action==='test'){
+  const row=unwrapSupabaseResult(await own());if(!row)throw Error('Najpierw włącz powiadomienia.');
+  unwrapSupabaseResult(await table().update({test_requested_at:new Date().toISOString()}).eq('id',row.id).eq('user_id',user.id));return true;
+ }
+ throw Error('Nieznana operacja powiadomień.');
+}
+window.cloudPush=cloudPush;
 // Only the two supported integration functions are public.
 window.cloudApi = cloudApi;
 window.cloudSignIn = cloudSignIn;
