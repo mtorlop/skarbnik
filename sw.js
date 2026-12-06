@@ -1,6 +1,6 @@
 // No financial data, API responses, credentials or OAuth callback URLs are cached.
-const CACHE='skarbnik-shell-v086g-icon1';
-const FILES=['./index.html','./style.css?v=086g','./app.js?v=086g','./initial-state.js','./cloud.js?v=086g','./guest.js?v=086g','./pwa.js?v=086g','./manifest.webmanifest','./logo.webp','./mascot.webp','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./offline.html'];
+const CACHE='skarbnik-shell-v087stats';
+const FILES=['./index.html','./style.css?v=087stats','./app.js?v=087stats','./initial-state.js','./cloud.js?v=086g','./guest.js?v=086g','./pwa.js?v=086g','./manifest.webmanifest','./logo.webp','./mascot.webp','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./offline.html'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('skarbnik-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
