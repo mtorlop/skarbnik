@@ -1,4 +1,6 @@
 'use strict';
+// Private scope: app.js also defines UI helpers such as check().
+(() => {
 const PROJECT_URL = 'https://shzfquzwwdfqrvkqvkzp.supabase.co';
 const PUBLISHABLE_KEY = 'sb_publishable_KD6iAk9u43juT4bLVu7D-Q_dJtbPXM7';
 const AUTH_STORAGE_KEY='skarbnik-v081-auth';
@@ -31,7 +33,7 @@ function client(){
   }
   return cloudClient;
 }
-function check(r){if(r.error) throw Error(r.error.message||'Błąd połączenia z Supabase.');return r.data}
+function unwrapSupabaseResult(r){if(r.error) throw Error(r.error.message||'Błąd połączenia z Supabase.');return r.data}
 function finishLogin(c){
   if(callbackTask) return callbackTask;
   callbackTask=(async()=>{
@@ -70,7 +72,7 @@ async function cloudSignIn(){
     cleanCallback(current);
     const redirectTo=new URL('./',current.href).href;
     st.removeItem(LOGIN_PENDING_KEY);
-    const data=check(await c.auth.signInWithOAuth({provider:'github',options:{redirectTo,skipBrowserRedirect:true}}));
+    const data=unwrapSupabaseResult(await c.auth.signInWithOAuth({provider:'github',options:{redirectTo,skipBrowserRedirect:true}}));
     if(!data?.url)throw Error('Supabase nie zwrócił adresu logowania.');
     st.setItem(LOGIN_PENDING_KEY,JSON.stringify({origin:current.origin,flowId:data.flowId||null}));
     if(!st.getItem(LOGIN_PENDING_KEY))throw Error('Nie udało się zapisać stanu logowania.');
@@ -82,28 +84,33 @@ async function cloudSignIn(){
 }
 async function cloudApi(path,data){
   const c=client();
-  if(path==='/api/logout'){check(await c.auth.signOut({scope:'local'}));cloudUser=null;return {ok:true}}
+  if(path==='/api/logout'){unwrapSupabaseResult(await c.auth.signOut({scope:'local'}));cloudUser=null;return {ok:true}}
   await finishLogin(c);
-  const {session}=check(await c.auth.getSession());
+  const {session}=unwrapSupabaseResult(await c.auth.getSession());
   if(!session) throw Error('NO_SESSION');
-  const user=check(await c.auth.getUser()).user;
+  const user=unwrapSupabaseResult(await c.auth.getUser()).user;
   if(!user || user.id!==session.user.id) throw Error('Sesja wygasła. Zaloguj się ponownie.');
   if(data!==undefined && cloudUser?.id!==user.id) throw Error('Konto się zmieniło. Odśwież aplikację.');
   const id=user.id;
   const table=()=>c.from('skarbnik_state');
   if(path!=='/api/state')throw Error('Nieznana operacja.');
   if(data===undefined){
-    let row=check(await table().select('state,rev').eq('user_id',id).maybeSingle());
+    let row=unwrapSupabaseResult(await table().select('state,rev').eq('user_id',id).maybeSingle());
     if(!row){
       const created=await table().insert({user_id:id,state:initialState(),rev:0}).select('state,rev').single();
-      if(created.error?.code==='23505') row=check(await table().select('state,rev').eq('user_id',id).single());
-      else row=check(created);
+      if(created.error?.code==='23505') row=unwrapSupabaseResult(await table().select('state,rev').eq('user_id',id).single());
+      else row=unwrapSupabaseResult(created);
     }
     cloudUser=user;
     return {...row,login:user.email||user.user_metadata?.user_name||'Skarbnik'};
   }
   if(!Number.isSafeInteger(data.rev)||data.rev<0||!data.state||typeof data.state!=='object')throw Error('Nieprawidłowe dane.');
-  const row=check(await table().update({state:data.state,rev:data.rev+1}).eq('user_id',id).eq('rev',data.rev).select('rev').maybeSingle());
+  const row=unwrapSupabaseResult(await table().update({state:data.state,rev:data.rev+1}).eq('user_id',id).eq('rev',data.rev).select('rev').maybeSingle());
   if(!row)throw Error('Dane zostały zmienione na innym urządzeniu. Odśwież dane w ustawieniach i ponów operację.');
   return row;
 }
+
+// Only the two supported integration functions are public.
+window.cloudApi = cloudApi;
+window.cloudSignIn = cloudSignIn;
+})();
