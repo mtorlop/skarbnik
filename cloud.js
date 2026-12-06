@@ -53,7 +53,7 @@ function finishLogin(c){
       const result=await (flowId?c.auth.exchangeCodeForSession(code,{flowId}):c.auth.exchangeCodeForSession(code));
       if(result.error)throw Error(result.error.message||'Nie udało się utworzyć sesji.');
       if(!result.data?.session)throw Error('Supabase nie zwrócił sesji.');
-    }catch(e){throw Error('Logowanie GitHub / Supabase: '+e.message)}
+    }catch(e){throw Error('Logowanie / Supabase: '+e.message)}
     finally{
       st.removeItem(LOGIN_PENDING_KEY);
       cleanCallback(url);
@@ -61,7 +61,8 @@ function finishLogin(c){
   })();
   return callbackTask;
 }
-async function cloudSignIn(){
+async function cloudSignIn(provider='github'){
+  if(!['github','google'].includes(provider))throw Error('Nieobsługiwany dostawca logowania.');
   if(signInTask)return signInTask;
   signInTask=(async()=>{
     const c=client();
@@ -72,7 +73,7 @@ async function cloudSignIn(){
     cleanCallback(current);
     const redirectTo=new URL('./',current.href).href;
     st.removeItem(LOGIN_PENDING_KEY);
-    const data=unwrapSupabaseResult(await c.auth.signInWithOAuth({provider:'github',options:{redirectTo,skipBrowserRedirect:true}}));
+    const data=unwrapSupabaseResult(await c.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:true}}));
     if(!data?.url)throw Error('Supabase nie zwrócił adresu logowania.');
     st.setItem(LOGIN_PENDING_KEY,JSON.stringify({origin:current.origin,flowId:data.flowId||null}));
     if(!st.getItem(LOGIN_PENDING_KEY))throw Error('Nie udało się zapisać stanu logowania.');
