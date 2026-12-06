@@ -1,11 +1,11 @@
 'use strict';
 const PROJECT_URL = 'https://shzfquzwwdfqrvkqvkzp.supabase.co';
 const PUBLISHABLE_KEY = 'sb_publishable_KD6iAk9u43juT4bLVu7D-Q_dJtbPXM7';
-let cloudClient, cloudUser;
+let cloudClient, cloudUser, callbackTask;
 function client(){
   if (!globalThis.supabase) throw Error('Nie załadowano biblioteki logowania. Sprawdź połączenie z internetem.');
   if (!cloudClient){
-    cloudClient=globalThis.supabase.createClient(PROJECT_URL,PUBLISHABLE_KEY,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'skarbnik-v08-auth'}});
+    cloudClient=globalThis.supabase.createClient(PROJECT_URL,PUBLISHABLE_KEY,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'skarbnik-v08-auth'}});
     cloudClient.auth.onAuthStateChange((event,session)=>{
       if(event==='SIGNED_OUT' || (cloudUser && session?.user?.id && session.user.id!==cloudUser.id)) {
         cloudUser=null; setTimeout(()=>location.reload(),0);
@@ -15,6 +15,29 @@ function client(){
   return cloudClient;
 }
 function check(r){if(r.error) throw Error(r.error.message||'Błąd połączenia z Supabase.');return r.data}
+function finishLogin(c){
+  if(callbackTask) return callbackTask;
+  callbackTask=(async()=>{
+    const url=new URL(location.href);
+    const hash=new URLSearchParams(url.hash.slice(1));
+    const error=url.searchParams.get('error_description')||hash.get('error_description')||url.searchParams.get('error')||hash.get('error');
+    const code=url.searchParams.get('code');
+    if(!error&&!code)return;
+    try{
+      if(error) throw Error(error);
+      const flowId=url.searchParams.get('sb_flow_id');
+      const result=await (flowId?c.auth.exchangeCodeForSession(code,{flowId}):c.auth.exchangeCodeForSession(code));
+      if(result.error)throw Error(result.error.message||'Nie udało się utworzyć sesji.');
+      if(!result.data?.session)throw Error('Supabase nie zwrócił sesji.');
+    }catch(e){throw Error('Logowanie GitHub / Supabase: '+e.message)}
+    finally{
+      for(const key of ['code','sb_flow_id','error','error_code','error_description','state'])url.searchParams.delete(key);
+      url.hash='';
+      if(globalThis.history?.replaceState) history.replaceState(null,'',url.href);
+    }
+  })();
+  return callbackTask;
+}
 async function cloudSignIn(){
   const redirectTo=new URL('./',location.href).href;
   check(await client().auth.signInWithOAuth({provider:'github',options:{redirectTo}}));
@@ -22,6 +45,7 @@ async function cloudSignIn(){
 async function cloudApi(path,data){
   const c=client();
   if(path==='/api/logout'){check(await c.auth.signOut({scope:'local'}));cloudUser=null;return {ok:true}}
+  await finishLogin(c);
   const {session}=check(await c.auth.getSession());
   if(!session) throw Error('NO_SESSION');
   const user=check(await c.auth.getUser()).user;
